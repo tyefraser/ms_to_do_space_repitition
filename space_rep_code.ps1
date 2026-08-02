@@ -13,9 +13,10 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
-$ScriptVersion = "1.3.0"
+$ScriptVersion = "1.4.1"
 
-$ExpectedHeaders = @("ListName", "Title", "StartDate", "OneNoteLink")
+$RequiredHeaders = @("ListName", "Title", "StartDate", "OneNoteLink")
+$OptionalHeader = "Notes"
 $FutureStartWarningDays = 365
 $MaximumCsvRows = 1000
 
@@ -84,25 +85,31 @@ function Read-StrictCsv {
                 $Headers[0] = $Headers[0].TrimStart([char]0xFEFF)
             }
 
-            if ($Headers.Count -ne $ExpectedHeaders.Count) {
+            $HeaderCountIsValid = ($Headers.Count -eq 4 -or $Headers.Count -eq 5)
+            $HasNotesColumn = ($Headers.Count -eq 5)
+
+            if (-not $HeaderCountIsValid) {
                 Add-ValidationError (
-                    "The CSV header has {0} columns; exactly {1} are required: {2}." -f
+                    "The CSV header has {0} columns. Use either four columns ({1}) or five columns ({1}, {2})." -f
                     $Headers.Count,
-                    $ExpectedHeaders.Count,
-                    ($ExpectedHeaders -join ", ")
+                    ($RequiredHeaders -join ", "),
+                    $OptionalHeader
                 )
             }
             else {
-                for ($Index = 0; $Index -lt $ExpectedHeaders.Count; $Index++) {
-                    if ($Headers[$Index].Trim() -cne $ExpectedHeaders[$Index]) {
+                for ($Index = 0; $Index -lt $RequiredHeaders.Count; $Index++) {
+                    if ($Headers[$Index].Trim() -cne $RequiredHeaders[$Index]) {
                         Add-ValidationError (
-                            "CSV column {0} must be named '{1}', but it is '{2}'. Use this exact header: {3}." -f
+                            "CSV column {0} must be named '{1}', but it is '{2}'." -f
                             ($Index + 1),
-                            $ExpectedHeaders[$Index],
-                            $Headers[$Index],
-                            ($ExpectedHeaders -join ",")
+                            $RequiredHeaders[$Index],
+                            $Headers[$Index]
                         )
                     }
+                }
+
+                if ($HasNotesColumn -and $Headers[4].Trim() -cne $OptionalHeader) {
+                    Add-ValidationError "CSV column 5 must be named 'Notes', but it is '$($Headers[4])'."
                 }
             }
 
@@ -124,13 +131,13 @@ function Read-StrictCsv {
                     continue
                 }
 
-                if ($Fields.Count -ne $ExpectedHeaders.Count) {
+                if ($Fields.Count -ne $Headers.Count) {
                     Add-ValidationError (
-                        "CSV data row {0}, near file line {1}, has {2} columns; exactly {3} are required. Put fields containing commas or line breaks inside double quotes." -f
+                        "CSV data row {0}, near file line {1}, has {2} columns; the header has {3}. Put fields containing commas or line breaks inside double quotes." -f
                         $DataRowNumber,
                         $ApproximateFileLine,
                         $Fields.Count,
-                        $ExpectedHeaders.Count
+                        $Headers.Count
                     )
                     continue
                 }
@@ -148,6 +155,7 @@ function Read-StrictCsv {
                     Title        = [string]$Fields[1]
                     StartDate    = [string]$Fields[2]
                     OneNoteLink  = [string]$Fields[3]
+                    Notes        = $(if ($HasNotesColumn) { [string]$Fields[4] } else { "" })
                 }
             }
         }
@@ -358,19 +366,19 @@ function Get-DateFromScheduleEntry {
     }
 }
 
-function Get-OneNoteWebLink {
+function Get-OneNoteLinks {
     param(
         [string]$LinkText,
         [int]$CsvRowNumber
     )
 
     if ([string]::IsNullOrWhiteSpace($LinkText)) {
-        Add-ValidationError "CSV data row $CsvRowNumber has a blank OneNoteLink. Paste the HTTPS line from Copy Link to Page or Copy Link to Paragraph."
+        Add-ValidationError "CSV data row $CsvRowNumber has a blank OneNoteLink. Paste an HTTPS link, a onenote: app link, or both lines copied from OneNote."
         return $null
     }
 
     if ($LinkText -match "REPLACE_WITH_YOUR_LINK") {
-        Add-ValidationError "CSV data row $CsvRowNumber still contains the sample link placeholder. Replace it with the HTTPS link copied from OneNote."
+        Add-ValidationError "CSV data row $CsvRowNumber still contains the sample link placeholder. Replace it with a link copied from OneNote."
         return $null
     }
 
@@ -384,35 +392,68 @@ function Get-OneNoteWebLink {
         Where-Object { $_ -match "^https://" } |
         Select-Object -First 1
 
-    if ([string]::IsNullOrWhiteSpace([string]$WebLink)) {
-        Add-ValidationError "CSV data row $CsvRowNumber does not contain an HTTPS OneNote link. Use the first HTTPS line copied from OneNote."
+    $AppLink = $Lines |
+        Where-Object { $_ -match "^onenote:" } |
+        Select-Object -First 1
+
+    if (
+        [string]::IsNullOrWhiteSpace([string]$WebLink) -and
+        [string]::IsNullOrWhiteSpace([string]$AppLink)
+    ) {
+        Add-ValidationError "CSV data row $CsvRowNumber does not contain an HTTPS or onenote: link. Copy the page or paragraph link from OneNote again."
         return $null
     }
 
-    [System.Uri]$Uri = $null
-    if (-not [System.Uri]::TryCreate([string]$WebLink, [System.UriKind]::Absolute, [ref]$Uri)) {
-        Add-ValidationError "CSV data row $CsvRowNumber contains an invalid HTTPS link. Copy the link from OneNote again."
-        return $null
+    if (-not [string]::IsNullOrWhiteSpace([string]$WebLink)) {
+        [System.Uri]$WebUri = $null
+        if (-not [System.Uri]::TryCreate([string]$WebLink, [System.UriKind]::Absolute, [ref]$WebUri)) {
+            Add-ValidationError "CSV data row $CsvRowNumber contains an invalid HTTPS link. Copy the link from OneNote again."
+            return $null
+        }
+
+        if ($WebUri.Scheme -ne "https") {
+            Add-ValidationError "CSV data row $CsvRowNumber contains an invalid web-link scheme '$($WebUri.Scheme)'."
+            return $null
+        }
+
+        $HostLooksExpected = (
+            $WebUri.Host -eq "onedrive.live.com" -or
+            $WebUri.Host -eq "1drv.ms" -or
+            $WebUri.Host -eq "www.onenote.com" -or
+            $WebUri.Host -eq "onenote.com" -or
+            $WebUri.Host -like "*.sharepoint.com"
+        )
+
+        if (-not $HostLooksExpected) {
+            Add-ValidationWarning "CSV data row $CsvRowNumber uses link host '$($WebUri.Host)', which is not a usual OneNote, OneDrive, or SharePoint host. Confirm it manually."
+        }
     }
 
-    if ($Uri.Scheme -ne "https") {
-        Add-ValidationError "CSV data row $CsvRowNumber must use an HTTPS link, not '$($Uri.Scheme)'."
-        return $null
+    if (-not [string]::IsNullOrWhiteSpace([string]$AppLink)) {
+        [System.Uri]$AppUri = $null
+        if (-not [System.Uri]::TryCreate([string]$AppLink, [System.UriKind]::Absolute, [ref]$AppUri)) {
+            Add-ValidationError "CSV data row $CsvRowNumber contains an invalid onenote: app link. Copy the link from OneNote again."
+            return $null
+        }
+
+        if ($AppUri.Scheme -ne "onenote") {
+            Add-ValidationError "CSV data row $CsvRowNumber contains an invalid OneNote app-link scheme '$($AppUri.Scheme)'."
+            return $null
+        }
     }
 
-    $HostLooksExpected = (
-        $Uri.Host -eq "onedrive.live.com" -or
-        $Uri.Host -eq "1drv.ms" -or
-        $Uri.Host -eq "www.onenote.com" -or
-        $Uri.Host -eq "onenote.com" -or
-        $Uri.Host -like "*.sharepoint.com"
-    )
-
-    if (-not $HostLooksExpected) {
-        Add-ValidationWarning "CSV data row $CsvRowNumber uses link host '$($Uri.Host)', which is not a usual OneNote, OneDrive, or SharePoint host. Confirm it manually."
+    return [pscustomobject]@{
+        WebLink = [string]$WebLink
+        AppLink = [string]$AppLink
+        OpenLink = $(
+            if (-not [string]::IsNullOrWhiteSpace([string]$AppLink)) {
+                [string]$AppLink
+            }
+            else {
+                [string]$WebLink
+            }
+        )
     }
-
-    return [string]$WebLink
 }
 
 function Test-WebLinkReachability {
@@ -471,6 +512,60 @@ function Show-ValidationMessages {
         for ($Index = 0; $Index -lt $script:ValidationWarnings.Count; $Index++) {
             Write-Host ("  {0}. {1}" -f ($Index + 1), $script:ValidationWarnings[$Index]) -ForegroundColor Yellow
         }
+    }
+}
+
+function Convert-GraphDueDate {
+    param([object]$Value)
+
+    if ($null -eq $Value) {
+        return $null
+    }
+
+    if ($Value -is [datetime]) {
+        return $Value.Date
+    }
+
+    if ($Value -is [datetimeoffset]) {
+        return $Value.Date
+    }
+
+    $Text = ([string]$Value).Trim()
+    if ([string]::IsNullOrWhiteSpace($Text)) {
+        return $null
+    }
+
+    $Year = $null
+    $Month = $null
+    $Day = $null
+
+    if ($Text -match "^(?<Year>\d{4})-(?<Month>\d{1,2})-(?<Day>\d{1,2})(?:T|\s|$)") {
+        $Year = [int]$Matches["Year"]
+        $Month = [int]$Matches["Month"]
+        $Day = [int]$Matches["Day"]
+    }
+    elseif ($Text -match "^(?<Day>\d{1,2})[-/](?<Month>\d{1,2})[-/](?<Year>\d{4})(?:\s|$)") {
+        $Year = [int]$Matches["Year"]
+        $Month = [int]$Matches["Month"]
+        $Day = [int]$Matches["Day"]
+    }
+    else {
+        return $null
+    }
+
+    try {
+        $Date = Get-Date `
+            -Year $Year `
+            -Month $Month `
+            -Day $Day `
+            -Hour 0 `
+            -Minute 0 `
+            -Second 0
+
+        return $Date.Date
+    }
+    catch {
+        return $null
     }
 }
 
@@ -553,7 +648,7 @@ foreach ($Row in $CsvRecords) {
     }
 
     $StartDate = Convert-ToStartDate -Text $Row.StartDate -CsvRowNumber $Row.CsvRowNumber
-    $WebLink = Get-OneNoteWebLink -LinkText $Row.OneNoteLink -CsvRowNumber $Row.CsvRowNumber
+    $OneNoteLinks = Get-OneNoteLinks -LinkText $Row.OneNoteLink -CsvRowNumber $Row.CsvRowNumber
 
     if ($null -ne $StartDate) {
         if ($StartDate -lt $Today) {
@@ -612,7 +707,10 @@ foreach ($Row in $CsvRecords) {
         Title        = $Title
         StartDate    = $StartDate
         OneNoteLink  = $Row.OneNoteLink.Trim()
-        WebLink      = $WebLink
+        WebLink      = $(if ($null -ne $OneNoteLinks) { $OneNoteLinks.WebLink } else { "" })
+        AppLink      = $(if ($null -ne $OneNoteLinks) { $OneNoteLinks.AppLink } else { "" })
+        OpenLink     = $(if ($null -ne $OneNoteLinks) { $OneNoteLinks.OpenLink } else { "" })
+        Notes        = $Row.Notes.Trim()
         ReviewDates  = $ReviewDates
     }
 }
@@ -626,6 +724,9 @@ if ($script:ValidationErrors.Count -eq 0) {
                 Test-WebLinkReachability -WebLink $Job.WebLink -CsvRowNumber $Job.CsvRowNumber
                 $CheckedLinks[$Job.WebLink] = $true
             }
+        }
+        elseif (-not [string]::IsNullOrWhiteSpace([string]$Job.AppLink)) {
+            Add-ValidationWarning "CSV data row $($Job.CsvRowNumber) contains only a onenote: app link. It cannot be tested with an HTTP request; use -OpenLinks for manual confirmation."
         }
     }
 }
@@ -675,10 +776,15 @@ if ($OpenLinks) {
         Write-Host "CSV row   : $($Job.CsvRowNumber)"
         Write-Host "List name : $($Job.ListName)" -ForegroundColor Cyan
         Write-Host "Task title: $($Job.Title)"
-        Write-Host "Opening OneNote link..."
+        if (-not [string]::IsNullOrWhiteSpace([string]$Job.AppLink)) {
+            Write-Host "Opening OneNote app link..."
+        }
+        else {
+            Write-Host "Opening OneNote web link..."
+        }
 
         try {
-            Start-Process -FilePath $Job.WebLink
+            Start-Process -FilePath $Job.OpenLink
         }
         catch {
             Write-Host "Could not open the link for CSV row $($Job.CsvRowNumber): $($_.Exception.Message)" -ForegroundColor Red
@@ -785,17 +891,18 @@ try {
                 foreach ($ExistingTask in $ExistingTasks) {
                     $ExistingTitle = [string](Get-ObjectValue -Object $ExistingTask -Name "title")
                     $ExistingDueObject = Get-ObjectValue -Object $ExistingTask -Name "dueDateTime"
-                    $ExistingDueText = [string](Get-ObjectValue -Object $ExistingDueObject -Name "dateTime")
+                    $ExistingDueValue = Get-ObjectValue -Object $ExistingDueObject -Name "dateTime"
+                    $ExistingDueDate = Convert-GraphDueDate -Value $ExistingDueValue
 
-                    if (-not [string]::IsNullOrWhiteSpace($ExistingTitle) -and $ExistingDueText.Length -ge 10) {
-                        [datetime]$ExistingDueDate = [datetime]::ParseExact(
-                            $ExistingDueText.Substring(0, 10),
-                            "yyyy-MM-dd",
-                            [System.Globalization.CultureInfo]::InvariantCulture
-                        )
-
+                    if (-not [string]::IsNullOrWhiteSpace($ExistingTitle) -and $null -ne $ExistingDueDate) {
                         $ExistingKey = Get-TaskKey -Title $ExistingTitle -DueDate $ExistingDueDate
                         $ExistingTaskKeys[$ExistingKey] = $true
+                    }
+                    elseif (
+                        -not [string]::IsNullOrWhiteSpace($ExistingTitle) -and
+                        -not [string]::IsNullOrWhiteSpace([string]$ExistingDueValue)
+                    ) {
+                        Write-Warning "Existing task '$ExistingTitle' has an unrecognised due date '$ExistingDueValue'. It will be ignored during duplicate checking."
                     }
                 }
 
@@ -815,16 +922,48 @@ try {
                 }
 
                 $DueDateTime = $Review.Date.Date.AddHours(19)
+
+                $BodySections = @()
+                if (-not [string]::IsNullOrWhiteSpace([string]$Job.Notes)) {
+                    $BodySections += $Job.Notes
+                }
+
+                $LinkLines = @("OneNote source:")
+                if (-not [string]::IsNullOrWhiteSpace([string]$Job.AppLink)) {
+                    $LinkLines += "Open in OneNote app: $($Job.AppLink)"
+                }
+                if (-not [string]::IsNullOrWhiteSpace([string]$Job.WebLink)) {
+                    $LinkLines += "Open in browser: $($Job.WebLink)"
+                }
+                $BodySections += ($LinkLines -join "`r`n")
+
+                $LinkedResources = @()
+                if (-not [string]::IsNullOrWhiteSpace([string]$Job.AppLink)) {
+                    $LinkedResources += @{
+                        webUrl          = $Job.AppLink
+                        applicationName = "Microsoft OneNote"
+                        displayName     = "Open in OneNote app"
+                    }
+                }
+                if (-not [string]::IsNullOrWhiteSpace([string]$Job.WebLink)) {
+                    $LinkedResources += @{
+                        webUrl          = $Job.WebLink
+                        applicationName = "Microsoft OneNote"
+                        displayName     = "Open in OneNote for the web"
+                    }
+                }
+
                 $TaskPayload = @{
                     title = $TaskTitle
                     body = @{
                         contentType = "text"
-                        content     = "OneNote source:`r`n$($Job.OneNoteLink)"
+                        content     = ($BodySections -join "`r`n`r`n")
                     }
                     dueDateTime = @{
                         dateTime = $DueDateTime.ToString("yyyy-MM-ddTHH:mm:ss")
                         timeZone = $TimeZone
                     }
+                    linkedResources = $LinkedResources
                 }
 
                 $TaskJson = $TaskPayload | ConvertTo-Json -Depth 5 -Compress

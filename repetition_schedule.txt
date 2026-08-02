@@ -3,12 +3,7 @@
 # Entries may be placed on separate lines or separated by commas.
 
 0
-1d
-3d
-7d
-28d
-3m
-9m
-12m
-24m
+40d
+120d
+305d
 

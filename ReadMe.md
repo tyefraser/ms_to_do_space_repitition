@@ -1,112 +1,270 @@
-MICROSOFT TO DO SPACED-REPETITION GENERATOR
+# Microsoft To Do Spaced-Repetition Generator
 
-FILES
-  space_rep_code.ps1          Main script
-  spaced_reviews.csv          Learning topics to process
-  repetition_schedule.txt    Review offsets measured from each start date
+Creates a configurable series of Microsoft To Do review tasks from learning topics stored in a CSV file. Each topic can link directly to a OneNote page or paragraph.
 
-QUICK START
-  1. Extract or place all three files in the same folder.
-  2. Open spaced_reviews.csv in Excel.
-  3. Keep the exact four-column header:
-       ListName,Title,StartDate,OneNoteLink
-  4. Add one row per learning topic.
-  5. In OneNote, use Copy Link to Page or Copy Link to Paragraph.
-  6. Put the first HTTPS line into OneNoteLink.
-  7. Save the CSV as CSV UTF-8.
-  8. Run a check:
-       .\space_rep_code.ps1 c
-  9. Run the full process:
-       .\space_rep_code.ps1 fr
-     The full process is also the default:
-       .\space_rep_code.ps1
+## Quick start
 
-  Example CSV rows:
-    Legal Learning,Navigating Credit,2026-08-02,"https://onedrive.live.com/view.aspx?resid=YOUR_LINK"
-    Financial Spreading,Lease Liabilities,,"https://onedrive.live.com/view.aspx?resid=YOUR_LINK"
+1. Place these files in the same folder:
 
-COMMANDS
-  Check only; never creates tasks:
-    .\space_rep_code.ps1 c
+   - `space_rep_code.ps1`
+   - `spaced_reviews.csv`
+   - `repetition_schedule.txt`
 
-  Check and open each unique link for manual confirmation:
-    .\space_rep_code.ps1 c -OpenLinks
+2. Open `spaced_reviews.csv` in Excel and retain either the four-column header:
 
-  Full run; validates, previews, and asks for Y/N confirmation:
-    .\space_rep_code.ps1 fr
+   ```text
+   ListName,Title,StartDate,OneNoteLink
+   ```
 
-  Full run is selected when no mode is supplied:
-    .\space_rep_code.ps1
+   or the five-column header when task notes are required:
 
-  Use different input files:
-    .\space_rep_code.ps1 c -CsvPath ".\other.csv" -SchedulePath ".\other_schedule.txt"
+   ```text
+   ListName,Title,StartDate,OneNoteLink,Notes
+   ```
 
-CSV RULES
-  Required columns, in this exact order:
-    ListName,Title,StartDate,OneNoteLink
+3. Add one row for each learning topic. Save the file as **CSV UTF-8**.
 
-  ListName:
-    The Microsoft To Do list to use. The script creates it if needed.
+4. Open PowerShell in the folder containing the files.
 
-  Title:
-    The base task title. The script adds " - Review N".
+5. Check the CSV, schedule and links without creating tasks:
 
-  StartDate:
-    Preferred format: YYYY-MM-DD.
-    DD/MM/YYYY is also accepted.
-    A blank value uses today's local date.
+   ```powershell
+   .\space_rep_code.ps1 c
+   ```
 
-  OneNoteLink:
-    Use the first HTTPS line produced by OneNote's Copy Link command.
-    The script also accepts a quoted multiline CSV field containing both the
-    HTTPS and onenote: links, but the HTTPS line alone is simpler.
+6. Check the inputs and manually confirm each OneNote link:
 
-SCHEDULE RULES
-  Every interval is measured from StartDate.
+   ```powershell
+   .\space_rep_code.ps1 c -OpenLinks
+   ```
 
-  Examples:
-    0       Start date; bare numbers mean days
-    1d      One day after the start date
-    2w      Two weeks after the start date
-    3m      Three calendar months after the start date
-    1y      One calendar year after the start date
+7. Validate, preview and create the tasks:
 
-  Comments begin with #. Entries can be on separate lines or comma-separated.
-  Review dates must be strictly increasing.
+   ```powershell
+   .\space_rep_code.ps1 fr -OpenLinks
+   ```
 
-VALIDATION
-  Errors stop the run. Examples:
-    Missing files or headers
-    Incorrect column counts
-    Malformed quoted CSV fields
-    Blank list names, titles, or links
-    Invalid dates
-    Invalid or non-increasing schedule entries
+   The full run is also selected when no mode is supplied:
 
-  Warnings do not stop the run. Examples:
-    Start date in the past
-    Start date more than 365 days ahead
-    Link requires sign-in or cannot be tested automatically
-    Duplicate CSV topics
+   ```powershell
+   .\space_rep_code.ps1
+   ```
 
-LINK TESTING
-  The automated check tests URL syntax and attempts an HTTP request. A private
-  OneNote link may require an authenticated browser, so the automated result
-  cannot prove that the intended page or paragraph is displayed.
+## Quick error fix: running scripts is disabled
 
-  Use this command for the reliable manual check:
-    .\space_rep_code.ps1 c -OpenLinks
+If PowerShell reports that `space_rep_code.ps1 cannot be loaded because running scripts is disabled on this system`, run:
 
-DUPLICATE PROTECTION
-  Before creation, the script reads existing tasks in each target list. It
-  skips any task having the same generated title and due date. This makes a
-  rerun safe after a partial failure.
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
+Unblock-File -LiteralPath .\space_rep_code.ps1
+.\space_rep_code.ps1 c -OpenLinks
+```
 
-FIRST FULL RUN
-  Microsoft Graph may install a Microsoft module and request sign-in and
-  Tasks.ReadWrite permission. This allows the script to create Microsoft To Do
-  lists and tasks in the signed-in account.
+The `Process` setting applies only to the current PowerShell window and disappears when that window is closed.
 
-POWERSHELL EXECUTION POLICY
-  If Windows blocks the script, use this for the current PowerShell window:
-    Set-ExecutionPolicy -Scope Process Bypass
+## Commands
+
+Check only; no Microsoft To Do tasks are created:
+
+```powershell
+.\space_rep_code.ps1 c
+```
+
+Check only and open each task's OneNote link for sequential Y/N confirmation:
+
+```powershell
+.\space_rep_code.ps1 c -OpenLinks
+```
+
+Run all validation, show the task preview, confirm links and then request final approval before creating tasks:
+
+```powershell
+.\space_rep_code.ps1 fr -OpenLinks
+```
+
+Run the full process without opening links:
+
+```powershell
+.\space_rep_code.ps1 fr
+```
+
+Run the full process using the default mode:
+
+```powershell
+.\space_rep_code.ps1
+```
+
+Use different input files:
+
+```powershell
+.\space_rep_code.ps1 c -CsvPath ".\other.csv" -SchedulePath ".\other_schedule.txt"
+```
+
+## CSV structure
+
+The first four columns are required and must remain in this order:
+
+```text
+ListName,Title,StartDate,OneNoteLink
+```
+
+`Notes` may be added as an optional fifth column:
+
+```text
+ListName,Title,StartDate,OneNoteLink,Notes
+```
+
+### ListName
+
+The Microsoft To Do list that will contain the review tasks. The script creates the list if it does not already exist.
+
+### Title
+
+The base task title. The script adds ` - Review N` to each generated review task.
+
+### StartDate
+
+Accepted values include:
+
+- `YYYY-MM-DD`, such as `2026-08-02`
+- `DD/MM/YYYY`, such as `02/08/2026`
+- `DD-MM-YYYY`, such as `02-08-2026`
+- `DD-MM-YY`, such as `02-08-26`
+- An Excel serial date
+- Blank, which uses today's local date
+
+Dates in the past or more than 365 days into the future produce warnings but do not automatically stop the run.
+
+### OneNoteLink
+
+In OneNote, use **Copy Link to Page** or **Copy Link to Paragraph**. The field accepts:
+
+- An HTTPS OneNote or OneDrive link
+- A `onenote:` application link
+- Both links in a quoted multiline CSV field
+
+When both are supplied, manual link checking prefers the `onenote:` link so the OneNote application opens. The HTTPS link remains available as a browser and cross-device fallback.
+
+Fields containing commas or line breaks must be enclosed in double quotes.
+
+### Notes
+
+The optional `Notes` field is copied into the editable body of every generated review task. OneNote links are added below the notes.
+
+Example with four columns:
+
+```csv
+Legal Learning,Navigating Credit,2026-08-02,"onenote:https://d.docs.live.net/EXAMPLE"
+Financial Spreading,Lease Liabilities,,"https://onedrive.live.com/view.aspx?resid=EXAMPLE"
+```
+
+Example with notes:
+
+```csv
+ListName,Title,StartDate,OneNoteLink,Notes
+Legal Learning,Navigating Credit,2026-08-02,"onenote:https://d.docs.live.net/EXAMPLE","Focus on the security structure and repayment sources."
+```
+
+## Repetition schedule
+
+Every interval in `repetition_schedule.txt` is measured from the topic's individual start date.
+
+Examples:
+
+```text
+0     Start date; bare numbers mean days
+1d    One day after the start date
+2w    Two weeks after the start date
+3m    Three calendar months after the start date
+1y    One calendar year after the start date
+```
+
+Comments begin with `#`. Entries can appear on separate lines or be comma-separated. Review dates must be strictly increasing.
+
+## Validation
+
+Errors stop the run. Examples include:
+
+- Missing CSV or schedule files
+- Missing, incorrectly ordered or unexpected CSV columns
+- Rows containing a different number of fields from the header
+- Malformed CSV quotation
+- Blank list names, titles or OneNote links
+- Invalid or impossible dates
+- Invalid, duplicate or non-increasing schedule entries
+
+Warnings do not automatically stop the run. Examples include:
+
+- Start dates in the past
+- Start dates more than 365 days ahead
+- Private web links requiring Microsoft sign-in
+- `onenote:` links that cannot be tested through an HTTP request
+- Duplicate CSV topics
+
+## OneNote link testing
+
+The automated check validates link syntax. It can attempt an HTTP request only for HTTPS links. Private links may require an authenticated Microsoft session, so an HTTP response cannot prove that the intended page or paragraph was reached.
+
+Use this command for reliable manual confirmation:
+
+```powershell
+.\space_rep_code.ps1 c -OpenLinks
+```
+
+The script processes one CSV task at a time. It displays the CSV row, list name and task title, opens the preferred OneNote link, and waits for Y/N confirmation. `Y` continues to the next task. `N` stops the run so the CSV link can be corrected.
+
+## Created task details
+
+Each generated task contains:
+
+- The learning title and review number
+- Its individual review due date
+- Optional notes from the CSV
+- A linked OneNote resource
+- The OneNote application and web links when both were supplied
+
+Reminder alerts are not added. The tasks use due dates and therefore appear in the relevant Microsoft To Do planned and due-date views.
+
+## Duplicate protection
+
+Before creating tasks, the script reads the existing tasks in each target list. It skips a task with the same generated title and due date. This prevents duplicate creation when a run is repeated or resumes after a partial failure.
+
+Existing matching tasks are not updated with later CSV changes to notes or links. Delete the existing tasks before rerunning if they must be recreated with revised details.
+
+## First full run
+
+The script may install the Microsoft Graph authentication module and request Microsoft sign-in. It requests the delegated `Tasks.ReadWrite` permission required to create and read Microsoft To Do lists and tasks in the signed-in account.
+
+## PowerShell execution policy
+
+### Current PowerShell window only
+
+Use this temporary setting:
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
+Unblock-File -LiteralPath .\space_rep_code.ps1
+```
+
+The setting is removed when the PowerShell window closes.
+
+### Persistent setting for the current Windows user
+
+Use:
+
+```powershell
+Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
+Unblock-File -LiteralPath .\space_rep_code.ps1
+```
+
+This normally does not require an administrator PowerShell window. `RemoteSigned` permits local scripts while downloaded scripts must be signed or individually unblocked.
+
+### Check which policy is effective
+
+Use:
+
+```powershell
+Get-ExecutionPolicy -List
+```
+
+A `MachinePolicy` or `UserPolicy` imposed through Windows Group Policy takes precedence over `Process` and `CurrentUser` settings.
