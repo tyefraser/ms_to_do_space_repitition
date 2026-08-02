@@ -1,0 +1,14 @@
+# Each interval is measured from the topic's StartDate, not from the prior review.
+# Bare numbers mean days. Supported units: d/day, w/week, m/month, y/year.
+# Entries may be placed on separate lines or separated by commas.
+
+0
+1d
+3d
+7d
+28d
+3m
+9m
+12m
+24m
+
